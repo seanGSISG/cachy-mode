@@ -13,7 +13,7 @@ with ComfyUI or local LLM servers also needs its VRAM freed before a heavy game.
 |---|---|---|
 | `amd_x3d_mode` | `cache` (V-cache CCD) | `frequency` |
 | Power profile | performance | balanced |
-| Your GPU services (systemd user units) | stopped | started |
+| Your GPU services (systemd user units) | stopped, and cannot start | started |
 | Companion (optional remote Compose app) | stopped | started |
 
 - **Auto-switch** (optional): switches to Gaming while a Steam game runs and back when it exits.
@@ -21,6 +21,8 @@ with ComfyUI or local LLM servers also needs its VRAM freed before a heavy game.
 - **Companion** (optional): a Docker Compose app on another host that uses this GPU (for example a bot that
   sends ComfyUI jobs). It follows the mode, and the widget has a switch to turn it on or off by hand.
 - **Fails closed:** Gaming mode refuses while ComfyUI has queued jobs. The widget offers **Force** for that case.
+- **Stays off in Gaming:** `install.sh` gives each service an `ExecCondition=` drop-in (`cachy-mode-gate.conf`).
+  While the mode is Gaming, systemd skips every start: at boot, from a script, or from `systemctl --user start`.
 - **Live stats:** VRAM ring and per-process breakdown, plus GPU temperature, power and load (via `nvidia-smi`).
 
 ## Requirements
@@ -48,6 +50,8 @@ Choose which services to stop for gaming (optional; by default none are stopped)
 mkdir -p ~/.config/cachy-mode && cp examples/config ~/.config/cachy-mode/config && $EDITOR ~/.config/cachy-mode/config
 ```
 
+Run `./install.sh` again after you change `UNITS`, so the gates match.
+
 ## CLI
 
 ```
@@ -56,16 +60,20 @@ cachy-mode dev                # switch to Dev
 cachy-mode status [--json]    # what the widget reads
 cachy-mode auto on|off        # Steam auto-switch (cachy-mode-auto.service)
 cachy-mode companion on|off|status  # the remote Compose app (COMPANION_HOST in the config)
+cachy-mode gate [UNIT]       # exit 1 in Gaming mode (the units' ExecCondition)
 ```
 
-State lives in `~/.local/state/cachy-mode/`. Re-run `./install.sh` to upgrade.
+State lives in `~/.local/state/cachy-mode/` (a fixed path, so systemd and your shell agree). Re-run `./install.sh` to upgrade.
+`bash tests/gate-test.sh` tests the gate with stub commands; it changes nothing on the machine.
 
 ## Uninstall
 
 ```bash
 cachy-mode auto off
 kpackagetool6 -t Plasma/Applet -r me.lsdmt.cachymode
-rm ~/.local/bin/cachy-mode ~/.config/systemd/user/cachy-mode-auto.service
+unit_dir="${XDG_CONFIG_HOME:-$HOME/.config}/systemd/user"
+rm -f ~/.local/bin/cachy-mode "$unit_dir/cachy-mode-auto.service" "$unit_dir"/*.d/cachy-mode-gate.conf
+systemctl --user daemon-reload
 sudo rm -f /etc/sudoers.d/cachy-mode
 ```
 
