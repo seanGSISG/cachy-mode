@@ -126,6 +126,7 @@ cmd_dev() {
   local units="" comp
   if (( ${#UNITS[@]} )); then
     units=" · started ${UNITS[*]}"
+    systemctl --user reset-failed "${UNITS[@]}" 2>/dev/null || true # starts skipped in Gaming may count toward the start limit
     systemctl --user start "${UNITS[@]}" || { log "failed to start ${UNITS[*]}"; units=" · start FAILED ${UNITS[*]}"; }
   fi
   comp=$(companion_note on)

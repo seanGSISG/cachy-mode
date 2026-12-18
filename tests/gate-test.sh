@@ -34,7 +34,7 @@ gate() { "${E[@]}" "$R/bin/cachy-mode" gate comfyui.service 2>/dev/null; }
 check "install.sh succeeds" '"${E[@]}" bash "$R/install.sh" >"$T/install.log" 2>&1'
 check "gates written for both units" '[[ -f $D/comfyui.service.d/cachy-mode-gate.conf && -f $D/comfyui-mcp.service.d/cachy-mode-gate.conf ]]'
 check "stale gate removed" '[[ ! -e $D/old.service.d/cachy-mode-gate.conf ]]'
-check "ExecCondition line" 'grep -qx "ExecCondition=/usr/bin/env HOME=%h %h/.local/bin/cachy-mode gate %n" "$D/comfyui.service.d/cachy-mode-gate.conf"'
+check "ExecCondition line" 'grep -qx "ExecCondition=/usr/bin/env HOME=%h PATH=/usr/bin:/bin %h/.local/bin/cachy-mode gate %n" "$D/comfyui.service.d/cachy-mode-gate.conf"'
 # With no saved mode, the mode comes from the host's X3D setting: cache means Gaming.
 x3d=$(compgen -G '/sys/bus/platform/drivers/amd_x3d_vcache/*/amd_x3d_mode' | head -1 || true)
 if [[ -n $x3d && $(cat "$x3d") == cache ]]; then
@@ -57,6 +57,13 @@ check "gate exits 1 in gaming" 'gate; [[ $? == 1 ]]'
 check "dev saved" '[[ $(cat "$M") == dev ]]'
 check "dev saves mode, then starts units" 'grep -qx "systemctl --user start comfyui comfyui-mcp.service mode=dev" "$T/calls"'
 check "gate open in dev" 'gate'
+check "dev clears the start limit first" 'grep -qx "systemctl --user reset-failed comfyui comfyui-mcp.service mode=dev" "$T/calls"'
+
+# XDG_CONFIG_HOME: config is read from there and the gates go under it, including stale-gate removal
+X=$T/xdg; mkdir -p "$X/cachy-mode" "$X/systemd/user/old.service.d"
+echo 'UNITS=(comfyui)' >"$X/cachy-mode/config"; echo old >"$X/systemd/user/old.service.d/cachy-mode-gate.conf"
+check "install.sh succeeds with XDG_CONFIG_HOME" '"${E[@]}" "XDG_CONFIG_HOME=$X" bash "$R/install.sh" >"$T/install.log" 2>&1'
+check "XDG: gate written, stale gate removed" '[[ -f $X/systemd/user/comfyui.service.d/cachy-mode-gate.conf && ! -e $X/systemd/user/old.service.d/cachy-mode-gate.conf ]]'
 
 check "state ignores XDG_STATE_HOME" '"${E[@]}" "XDG_STATE_HOME=$T/elsewhere" "$R/bin/cachy-mode" gaming >/dev/null 2>&1; [[ $(cat "$M") == gaming && ! -e $T/elsewhere ]]'
 
