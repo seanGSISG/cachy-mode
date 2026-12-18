@@ -8,7 +8,7 @@
 set -euo pipefail
 
 self=$(readlink -f "$0")
-STATE_DIR="${XDG_STATE_HOME:-$HOME/.local/state}/cachy-mode"
+STATE_DIR="$HOME/.local/state/cachy-mode" # fixed: systemd (the gate), the widget and shells must agree
 STEAM_APPS="$HOME/.local/share/Steam/steamapps"
 AUTO_UNIT="cachy-mode-auto.service"
 

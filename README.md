@@ -63,7 +63,8 @@ cachy-mode companion on|off|status  # the remote Compose app (COMPANION_HOST in 
 cachy-mode gate [UNIT]       # exit 1 in Gaming mode (the units' ExecCondition)
 ```
 
-State lives in `~/.local/state/cachy-mode/`. Re-run `./install.sh` to upgrade.
+State lives in `~/.local/state/cachy-mode/` (a fixed path, so systemd and your shell agree). Re-run `./install.sh` to upgrade.
+`bash tests/gate-test.sh` tests the gate with stub commands; it changes nothing on the machine.
 
 ## Uninstall
 

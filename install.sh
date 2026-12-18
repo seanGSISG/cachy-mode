@@ -7,9 +7,10 @@ here=$(cd "$(dirname "$0")" && pwd)
 ID=me.lsdmt.cachymode
 RC=~/.config/plasma-org.kde.plasma.desktop-appletsrc
 
-mkdir -p ~/.local/bin ~/.config/systemd/user
+unit_dir="${XDG_CONFIG_HOME:-$HOME/.config}/systemd/user"
+mkdir -p ~/.local/bin "$unit_dir"
 ln -sfn "$here/bin/cachy-mode" ~/.local/bin/cachy-mode
-ln -sfn "$here/systemd/cachy-mode-auto.service" ~/.config/systemd/user/cachy-mode-auto.service
+ln -sfn "$here/systemd/cachy-mode-auto.service" "$unit_dir/cachy-mode-auto.service"
 
 # Gate each unit in UNITS: in Gaming mode it cannot start (boot, scripts, agents).
 # Old gates go first, so a unit taken out of UNITS loses its gate.
@@ -17,13 +18,13 @@ UNITS=()
 CONFIG="${XDG_CONFIG_HOME:-$HOME/.config}/cachy-mode/config"
 # shellcheck source=/dev/null
 [[ -f $CONFIG ]] && source "$CONFIG"
-rm -f ~/.config/systemd/user/*.d/cachy-mode-gate.conf
+rm -f "$unit_dir"/*.d/cachy-mode-gate.conf
 for u in "${UNITS[@]}"; do
   u=${u%.service}
-  mkdir -p ~/.config/systemd/user/"$u".service.d
+  mkdir -p "$unit_dir/$u.service.d"
   printf '%s\n' '# Written by cachy-mode install.sh: in Gaming mode this unit does not start.' \
     '[Service]' 'ExecCondition=%h/.local/bin/cachy-mode gate %n' \
-    >~/.config/systemd/user/"$u".service.d/cachy-mode-gate.conf
+    >"$unit_dir/$u.service.d/cachy-mode-gate.conf"
 done
 systemctl --user daemon-reload
 
@@ -32,7 +33,7 @@ cp -a "$RC" "$RC.bak-cachymode"
 kpackagetool6 -t Plasma/Applet -u "$here/plasmoid" 2>/dev/null || kpackagetool6 -t Plasma/Applet -i "$here/plasmoid"
 
 # The system tray lives in an applet whose group holds plugin=org.kde.plasma.systemtray
-tray=$(grep -B8 '^plugin=org.kde.plasma.systemtray$' "$RC" | grep -oP '^\[Containments\]\[\K[0-9]+\]\[Applets\]\[[0-9]+(?=\]$)' | tail -1)
+tray=$(grep -B8 '^plugin=org.kde.plasma.systemtray$' "$RC" | grep -oP '^\[Containments\]\[\K[0-9]+\]\[Applets\]\[[0-9]+(?=\]$)' | tail -1 || true)
 if [[ -n $tray ]]; then
   G=(--file "$RC" --group Containments --group "${tray%%]*}" --group Applets --group "${tray##*[}" --group General)
   for k in extraItems shownItems; do

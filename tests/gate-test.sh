@@ -1,0 +1,49 @@
+#!/usr/bin/env bash
+# Tests the Gaming-mode gate: install.sh writes one ExecCondition drop-in per unit in UNITS
+# (and removes stale ones), `cachy-mode gate` refuses in Gaming only, and `gaming`/`dev` save
+# the mode before they call systemctl. Runs in a throwaway HOME with stub commands, so it
+# changes nothing on the machine. Usage: bash tests/gate-test.sh
+set -u
+R=$(cd "$(dirname "$0")/.." && pwd)
+T=$(mktemp -d); trap 'rm -rf "$T"' EXIT
+mkdir -p "$T/stub" "$T/home/.config/cachy-mode" "$T/home/.config/systemd/user/old.service.d"
+
+# systemctl records the saved mode at the moment it runs; the other stubs only record the call
+printf '#!/bin/sh\necho "systemctl $* mode=$(cat %s/home/.local/state/cachy-mode/mode 2>/dev/null)" >>"%s/calls"\n' "$T" "$T" >"$T/stub/systemctl"
+for c in powerprofilesctl notify-send kpackagetool6 kreadconfig6 kwriteconfig6 curl sudo; do
+  printf '#!/bin/sh\necho "%s $*" >>"%s/calls"\n' "$c" "$T" >"$T/stub/$c"
+done
+chmod +x "$T"/stub/*
+echo 'UNITS=(comfyui comfyui-mcp.service)' >"$T/home/.config/cachy-mode/config"
+echo old >"$T/home/.config/systemd/user/old.service.d/cachy-mode-gate.conf"
+touch "$T/home/.config/plasma-org.kde.plasma.desktop-appletsrc"
+
+E=(env -i "HOME=$T/home" "PATH=$T/stub:/usr/bin:/bin")
+# shellcheck disable=SC2034 # D and M are used inside the check strings
+D=$T/home/.config/systemd/user
+# shellcheck disable=SC2034
+M=$T/home/.local/state/cachy-mode/mode
+fails=0
+check() { if eval "$2"; then echo "PASS $1"; else echo "FAIL $1"; fails=$((fails + 1)); fi; }
+gate() { "${E[@]}" "$R/bin/cachy-mode" gate comfyui.service 2>/dev/null; }
+
+check "install.sh succeeds" '"${E[@]}" bash "$R/install.sh" >"$T/install.log" 2>&1'
+check "gates written for both units" '[[ -f $D/comfyui.service.d/cachy-mode-gate.conf && -f $D/comfyui-mcp.service.d/cachy-mode-gate.conf ]]'
+check "stale gate removed" '[[ ! -e $D/old.service.d/cachy-mode-gate.conf ]]'
+check "ExecCondition line" 'grep -qx "ExecCondition=%h/.local/bin/cachy-mode gate %n" "$D/comfyui.service.d/cachy-mode-gate.conf"'
+check "gate open on first run (no mode, no x3d)" 'gate'
+
+: >"$T/calls"; "${E[@]}" "$R/bin/cachy-mode" gaming >/dev/null 2>&1
+check "gaming saved" '[[ $(cat "$M") == gaming ]]'
+check "gaming saves mode, then stops units" 'grep -qx "systemctl --user stop comfyui comfyui-mcp.service mode=gaming" "$T/calls"'
+check "gate exits 1 in gaming" 'gate; [[ $? == 1 ]]'
+
+: >"$T/calls"; "${E[@]}" "$R/bin/cachy-mode" dev >/dev/null 2>&1
+check "dev saved" '[[ $(cat "$M") == dev ]]'
+check "dev saves mode, then starts units" 'grep -qx "systemctl --user start comfyui comfyui-mcp.service mode=dev" "$T/calls"'
+check "gate open in dev" 'gate'
+
+check "state ignores XDG_STATE_HOME" '"${E[@]}" "XDG_STATE_HOME=$T/elsewhere" "$R/bin/cachy-mode" gaming >/dev/null 2>&1; [[ $(cat "$M") == gaming && ! -e $T/elsewhere ]]'
+
+echo "failures: $fails"
+exit "$fails"
