@@ -15,6 +15,9 @@ for c in powerprofilesctl notify-send kpackagetool6 kreadconfig6 kwriteconfig6 c
   printf '#!/bin/sh\necho "%s $*" >>"%s/calls"\n' "$c" "$T" >"$T/stub/$c"
 done
 chmod +x "$T"/stub/*
+# A stub that cannot run (noexec TMPDIR) would fall through to the real sudo or powerprofilesctl: stop first.
+for s in "$T"/stub/*; do "$s" probe >/dev/null 2>&1 || { echo "cannot run test stub $s" >&2; exit 1; }; done
+: >"$T/calls"
 echo 'UNITS=(comfyui comfyui-mcp.service)' >"$T/home/.config/cachy-mode/config"
 echo old >"$T/home/.config/systemd/user/old.service.d/cachy-mode-gate.conf"
 touch "$T/home/.config/plasma-org.kde.plasma.desktop-appletsrc"
@@ -32,10 +35,16 @@ check "install.sh succeeds" '"${E[@]}" bash "$R/install.sh" >"$T/install.log" 2>
 check "gates written for both units" '[[ -f $D/comfyui.service.d/cachy-mode-gate.conf && -f $D/comfyui-mcp.service.d/cachy-mode-gate.conf ]]'
 check "stale gate removed" '[[ ! -e $D/old.service.d/cachy-mode-gate.conf ]]'
 check "ExecCondition line" 'grep -qx "ExecCondition=/usr/bin/env HOME=%h %h/.local/bin/cachy-mode gate %n" "$D/comfyui.service.d/cachy-mode-gate.conf"'
-check "gate open on first run (no mode, no x3d)" 'gate'
+# With no saved mode, the mode comes from the host's X3D setting: cache means Gaming.
+x3d=$(compgen -G '/sys/bus/platform/drivers/amd_x3d_vcache/*/amd_x3d_mode' | head -1 || true)
+if [[ -n $x3d && $(cat "$x3d") == cache ]]; then
+  check "first run on an X3D host set to cache: gate refuses" 'gate; [[ $? == 1 ]]'
+else
+  check "first run (no saved mode): gate opens" 'gate'
+fi
 echo 'UNITS=(comfyui)' >"$T/home/.config/cachy-mode/config"
 check "re-install succeeds" '"${E[@]}" bash "$R/install.sh" >"$T/install.log" 2>&1'
-check "no temp files left" '! compgen -G "$D/*.d/*.tmp" >/dev/null'
+check "no temp files left" '! compgen -G "$D/*.d/cachy-mode-gate.conf.*" >/dev/null'
 check "re-install keeps the listed gate, drops the unlisted one" '[[ -f $D/comfyui.service.d/cachy-mode-gate.conf && ! -e $D/comfyui-mcp.service.d/cachy-mode-gate.conf ]]'
 echo 'UNITS=(comfyui comfyui-mcp.service)' >"$T/home/.config/cachy-mode/config"
 

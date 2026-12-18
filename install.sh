@@ -22,9 +22,10 @@ gated=" ${UNITS[*]%.service} "
 for u in $gated; do # temp file + rename: a gate is never empty or half written
   gate="$unit_dir/$u.service.d/cachy-mode-gate.conf"
   mkdir -p "${gate%/*}"
+  tmp=$(mktemp "$gate.XXXXXX")
   printf '%s\n' '# Written by cachy-mode install.sh: in Gaming mode this unit does not start.' \
-    '[Service]' 'ExecCondition=/usr/bin/env HOME=%h %h/.local/bin/cachy-mode gate %n' >"$gate.tmp"
-  mv -f "$gate.tmp" "$gate"
+    '[Service]' 'ExecCondition=/usr/bin/env HOME=%h %h/.local/bin/cachy-mode gate %n' >"$tmp"
+  mv -f "$tmp" "$gate"
 done
 for f in "$unit_dir"/*.d/cachy-mode-gate.conf; do
   [[ -e $f ]] || continue
