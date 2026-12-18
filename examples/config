@@ -1,6 +1,7 @@
 # ~/.config/cachy-mode/config — sourced by cachy-mode (bash syntax). All optional.
 
 # systemd --user units to stop in Gaming mode (frees their VRAM) and start in Dev mode.
+# In Gaming mode they cannot start at all. Re-run ./install.sh after you change this list.
 UNITS=(comfyui comfyui-mcp)
 
 # If ComfyUI answers here, Gaming mode refuses while its queue has jobs (use --force / the widget's Force).

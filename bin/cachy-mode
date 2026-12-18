@@ -2,7 +2,9 @@
 # cachy-mode — flip the box between GAMING (V-cache CCD, performance profile,
 # GPU-heavy user units and the companion stopped) and DEV (frequency CCD,
 # balanced, those units and the companion started).
-# Used by the Plasma widget, the auto-switch watcher, and humans.
+# In Gaming mode those units cannot start at all: install.sh gives each one an
+# ExecCondition drop-in that runs `cachy-mode gate`.
+# Used by the Plasma widget, the auto-switch watcher, systemd, and humans.
 set -euo pipefail
 
 self=$(readlink -f "$0")
@@ -109,15 +111,16 @@ cmd_gaming() {
     notify dialog-warning "Gaming mode blocked" "ComfyUI has $q job(s) queued. Use Force to stop it anyway."
     exit 3
   fi
+  put mode gaming; put auto_trigger "$auto" # first, so the gate refuses any start from here on
   (( ${#UNITS[@]} == 0 )) || systemctl --user stop "${UNITS[@]}" || log "failed to stop ${UNITS[*]}"
   set_x3d cache
   powerprofilesctl set performance 2>/dev/null || log "power profile unchanged"
-  put mode gaming; put auto_trigger "$auto"
   notify input-gaming "Gaming mode" "V-cache CCD · performance${UNITS[*]:+ · stopped ${UNITS[*]}}$comp"
 }
 
 cmd_dev() {
   lock
+  put mode dev; put auto_trigger 0 # first, so the gate lets the units start
   set_x3d frequency
   powerprofilesctl set balanced 2>/dev/null || log "power profile unchanged"
   local units="" comp
@@ -126,7 +129,6 @@ cmd_dev() {
     systemctl --user start "${UNITS[@]}" || { log "failed to start ${UNITS[*]}"; units=" · start FAILED ${UNITS[*]}"; }
   fi
   comp=$(companion_note on)
-  put mode dev; put auto_trigger 0
   notify applications-development "Dev mode" "Frequency CCD · balanced$units$comp"
 }
 
@@ -186,6 +188,8 @@ case "${1:-status}" in
   dev)       cmd_dev ;;
   status)    [[ ${2:-} == --json ]] && cmd_status || cmd_status | jq . ;;
   watch)     cmd_watch ;;
+  gate)      # ExecCondition of each unit in UNITS: exit 1 makes systemd skip the start, without a failure
+             [[ $(current_mode) != gaming ]] || { log "Gaming mode: ${2:-unit} stays stopped. 'cachy-mode dev' starts it."; exit 1; } ;;
   companion) companion_enabled || { echo "cachy-mode: set COMPANION_HOST and COMPANION_DIR in $CONFIG" >&2; exit 2; }
              case ${2:-status} in
                on|off) lock; companion_set "$2" ;;
@@ -197,5 +201,5 @@ case "${1:-status}" in
                off) systemctl --user disable --now "$AUTO_UNIT" ;;
                *)   echo "usage: cachy-mode auto on|off" >&2; exit 2 ;;
              esac ;;
-  *) echo "usage: cachy-mode {gaming [--force]|dev|status [--json]|auto on|off|companion on|off|status|watch}" >&2; exit 2 ;;
+  *) echo "usage: cachy-mode {gaming [--force]|dev|status [--json]|auto on|off|companion on|off|status|gate [UNIT]|watch}" >&2; exit 2 ;;
 esac

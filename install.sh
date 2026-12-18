@@ -10,6 +10,21 @@ RC=~/.config/plasma-org.kde.plasma.desktop-appletsrc
 mkdir -p ~/.local/bin ~/.config/systemd/user
 ln -sfn "$here/bin/cachy-mode" ~/.local/bin/cachy-mode
 ln -sfn "$here/systemd/cachy-mode-auto.service" ~/.config/systemd/user/cachy-mode-auto.service
+
+# Gate each unit in UNITS: in Gaming mode it cannot start (boot, scripts, agents).
+# Old gates go first, so a unit taken out of UNITS loses its gate.
+UNITS=()
+CONFIG="${XDG_CONFIG_HOME:-$HOME/.config}/cachy-mode/config"
+# shellcheck source=/dev/null
+[[ -f $CONFIG ]] && source "$CONFIG"
+rm -f ~/.config/systemd/user/*.d/cachy-mode-gate.conf
+for u in "${UNITS[@]}"; do
+  u=${u%.service}
+  mkdir -p ~/.config/systemd/user/"$u".service.d
+  printf '%s\n' '# Written by cachy-mode install.sh: in Gaming mode this unit does not start.' \
+    '[Service]' 'ExecCondition=%h/.local/bin/cachy-mode gate %n' \
+    >~/.config/systemd/user/"$u".service.d/cachy-mode-gate.conf
+done
 systemctl --user daemon-reload
 
 systemctl --user stop plasma-plasmashell
