@@ -71,7 +71,8 @@ State lives in `~/.local/state/cachy-mode/` (a fixed path, so systemd and your s
 ```bash
 cachy-mode auto off
 kpackagetool6 -t Plasma/Applet -r me.lsdmt.cachymode
-rm ~/.local/bin/cachy-mode ~/.config/systemd/user/cachy-mode-auto.service ~/.config/systemd/user/*.d/cachy-mode-gate.conf
+unit_dir="${XDG_CONFIG_HOME:-$HOME/.config}/systemd/user"
+rm -f ~/.local/bin/cachy-mode "$unit_dir/cachy-mode-auto.service" "$unit_dir"/*.d/cachy-mode-gate.conf
 systemctl --user daemon-reload
 sudo rm -f /etc/sudoers.d/cachy-mode
 ```

@@ -13,18 +13,22 @@ ln -sfn "$here/bin/cachy-mode" ~/.local/bin/cachy-mode
 ln -sfn "$here/systemd/cachy-mode-auto.service" "$unit_dir/cachy-mode-auto.service"
 
 # Gate each unit in UNITS: in Gaming mode it cannot start (boot, scripts, agents).
-# Old gates go first, so a unit taken out of UNITS loses its gate.
+# New gates are written first; then a unit taken out of UNITS loses its old gate.
 UNITS=()
 CONFIG="${XDG_CONFIG_HOME:-$HOME/.config}/cachy-mode/config"
 # shellcheck source=/dev/null
 [[ -f $CONFIG ]] && source "$CONFIG"
-rm -f "$unit_dir"/*.d/cachy-mode-gate.conf
-for u in "${UNITS[@]}"; do
-  u=${u%.service}
+gated=" ${UNITS[*]%.service} "
+for u in $gated; do
   mkdir -p "$unit_dir/$u.service.d"
   printf '%s\n' '# Written by cachy-mode install.sh: in Gaming mode this unit does not start.' \
     '[Service]' 'ExecCondition=%h/.local/bin/cachy-mode gate %n' \
     >"$unit_dir/$u.service.d/cachy-mode-gate.conf"
+done
+for f in "$unit_dir"/*.d/cachy-mode-gate.conf; do
+  [[ -e $f ]] || continue
+  u=$(basename "$(dirname "$f")" .service.d)
+  [[ $gated == *" $u "* ]] || rm -f "$f"
 done
 systemctl --user daemon-reload
 

@@ -5,7 +5,8 @@
 # changes nothing on the machine. Usage: bash tests/gate-test.sh
 set -u
 R=$(cd "$(dirname "$0")/.." && pwd)
-T=$(mktemp -d); trap 'rm -rf "$T"' EXIT
+T=$(mktemp -d) || exit 1
+trap 'rm -rf "$T"' EXIT
 mkdir -p "$T/stub" "$T/home/.config/cachy-mode" "$T/home/.config/systemd/user/old.service.d"
 
 # systemctl records the saved mode at the moment it runs; the other stubs only record the call
@@ -32,6 +33,10 @@ check "gates written for both units" '[[ -f $D/comfyui.service.d/cachy-mode-gate
 check "stale gate removed" '[[ ! -e $D/old.service.d/cachy-mode-gate.conf ]]'
 check "ExecCondition line" 'grep -qx "ExecCondition=%h/.local/bin/cachy-mode gate %n" "$D/comfyui.service.d/cachy-mode-gate.conf"'
 check "gate open on first run (no mode, no x3d)" 'gate'
+echo 'UNITS=(comfyui)' >"$T/home/.config/cachy-mode/config"
+check "re-install succeeds" '"${E[@]}" bash "$R/install.sh" >"$T/install.log" 2>&1'
+check "re-install keeps the listed gate, drops the unlisted one" '[[ -f $D/comfyui.service.d/cachy-mode-gate.conf && ! -e $D/comfyui-mcp.service.d/cachy-mode-gate.conf ]]'
+echo 'UNITS=(comfyui comfyui-mcp.service)' >"$T/home/.config/cachy-mode/config"
 
 : >"$T/calls"; "${E[@]}" "$R/bin/cachy-mode" gaming >/dev/null 2>&1
 check "gaming saved" '[[ $(cat "$M") == gaming ]]'
