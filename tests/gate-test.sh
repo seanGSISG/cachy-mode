@@ -57,7 +57,7 @@ check "gate exits 1 in gaming" 'gate; [[ $? == 1 ]]'
 check "dev saved" '[[ $(cat "$M") == dev ]]'
 check "dev saves mode, then starts units" 'grep -qx "systemctl --user start comfyui comfyui-mcp.service mode=dev" "$T/calls"'
 check "gate open in dev" 'gate'
-check "dev clears the start limit first" 'grep -qx "systemctl --user reset-failed comfyui comfyui-mcp.service mode=dev" "$T/calls"'
+check "dev clears the start limit before it starts" '[[ $(grep -E "^systemctl --user (reset-failed|start) " "$T/calls" | head -1) == "systemctl --user reset-failed comfyui comfyui-mcp.service mode=dev" ]]'
 
 # XDG_CONFIG_HOME: config is read from there and the gates go under it, including stale-gate removal
 X=$T/xdg; mkdir -p "$X/cachy-mode" "$X/systemd/user/old.service.d"
