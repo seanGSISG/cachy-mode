@@ -19,11 +19,12 @@ CONFIG="${XDG_CONFIG_HOME:-$HOME/.config}/cachy-mode/config"
 # shellcheck source=/dev/null
 [[ -f $CONFIG ]] && source "$CONFIG"
 gated=" ${UNITS[*]%.service} "
-for u in $gated; do
-  mkdir -p "$unit_dir/$u.service.d"
+for u in $gated; do # temp file + rename: a gate is never empty or half written
+  gate="$unit_dir/$u.service.d/cachy-mode-gate.conf"
+  mkdir -p "${gate%/*}"
   printf '%s\n' '# Written by cachy-mode install.sh: in Gaming mode this unit does not start.' \
-    '[Service]' 'ExecCondition=%h/.local/bin/cachy-mode gate %n' \
-    >"$unit_dir/$u.service.d/cachy-mode-gate.conf"
+    '[Service]' 'ExecCondition=/usr/bin/env HOME=%h %h/.local/bin/cachy-mode gate %n' >"$gate.tmp"
+  mv -f "$gate.tmp" "$gate"
 done
 for f in "$unit_dir"/*.d/cachy-mode-gate.conf; do
   [[ -e $f ]] || continue

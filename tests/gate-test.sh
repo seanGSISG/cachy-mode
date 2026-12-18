@@ -31,10 +31,11 @@ gate() { "${E[@]}" "$R/bin/cachy-mode" gate comfyui.service 2>/dev/null; }
 check "install.sh succeeds" '"${E[@]}" bash "$R/install.sh" >"$T/install.log" 2>&1'
 check "gates written for both units" '[[ -f $D/comfyui.service.d/cachy-mode-gate.conf && -f $D/comfyui-mcp.service.d/cachy-mode-gate.conf ]]'
 check "stale gate removed" '[[ ! -e $D/old.service.d/cachy-mode-gate.conf ]]'
-check "ExecCondition line" 'grep -qx "ExecCondition=%h/.local/bin/cachy-mode gate %n" "$D/comfyui.service.d/cachy-mode-gate.conf"'
+check "ExecCondition line" 'grep -qx "ExecCondition=/usr/bin/env HOME=%h %h/.local/bin/cachy-mode gate %n" "$D/comfyui.service.d/cachy-mode-gate.conf"'
 check "gate open on first run (no mode, no x3d)" 'gate'
 echo 'UNITS=(comfyui)' >"$T/home/.config/cachy-mode/config"
 check "re-install succeeds" '"${E[@]}" bash "$R/install.sh" >"$T/install.log" 2>&1'
+check "no temp files left" '! compgen -G "$D/*.d/*.tmp" >/dev/null'
 check "re-install keeps the listed gate, drops the unlisted one" '[[ -f $D/comfyui.service.d/cachy-mode-gate.conf && ! -e $D/comfyui-mcp.service.d/cachy-mode-gate.conf ]]'
 echo 'UNITS=(comfyui comfyui-mcp.service)' >"$T/home/.config/cachy-mode/config"
 
