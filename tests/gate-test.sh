@@ -57,6 +57,22 @@ check "gate exits 1 in gaming" 'gate; [[ $? == 1 ]]'
 check "dev saved" '[[ $(cat "$M") == dev ]]'
 check "dev saves mode, then starts units" 'grep -qx "systemctl --user start comfyui comfyui-mcp.service mode=dev" "$T/calls"'
 check "gate open in dev" 'gate'
+
+unit() { : >"$T/calls"; "${E[@]}" "$R/bin/cachy-mode" unit "$@" >/dev/null 2>&1; }
+check "unit off stops only that unit" 'unit comfyui off && grep -q "^systemctl --user stop comfyui mode=dev" "$T/calls" && ! grep -q "stop.*mcp" "$T/calls"'
+check "unit on starts it, with or without .service" 'unit comfyui-mcp on && grep -q "^systemctl --user start comfyui-mcp.service mode=dev" "$T/calls"'
+check "unit refuses a name not in UNITS" 'unit sshd off; [[ $? == 2 ]] && ! grep -q "^systemctl" "$T/calls"'
+printf '#!/bin/sh\necho \x27{"queue_running":[1],"queue_pending":[]}\x27\n' >"$T/stub/curl"
+check "unit off refuses while ComfyUI has jobs" 'unit comfyui off; [[ $? == 3 ]] && ! grep -q "^systemctl" "$T/calls"'
+check "unit off --force stops it anyway" 'unit comfyui off --force && grep -q "^systemctl --user stop comfyui " "$T/calls"'
+: >"$T/calls"; "${E[@]}" "$R/bin/cachy-mode" dev >/dev/null 2>&1
+check "dev leaves a unit that was turned off by hand" 'grep -q "^systemctl --user start comfyui-mcp.service mode=dev" "$T/calls"'
+check "gate refuses a unit that was turned off by hand" 'gate; [[ $? == 1 ]]'
+check "unit on opens the gate again" 'unit comfyui on && gate'
+printf '#!/bin/sh\nexit 7\n' >"$T/stub/curl"
+"${E[@]}" "$R/bin/cachy-mode" gaming >/dev/null 2>&1
+check "unit on refuses in Gaming" 'unit comfyui on; [[ $? == 1 ]] && ! grep -q "^systemctl" "$T/calls"'
+: >"$T/calls"; "${E[@]}" "$R/bin/cachy-mode" dev >/dev/null 2>&1
 check "dev clears the start limit before it starts" '[[ $(grep -E "^systemctl --user (reset-failed|start) " "$T/calls" | head -1) == "systemctl --user reset-failed comfyui comfyui-mcp.service mode=dev" ]]'
 
 # XDG_CONFIG_HOME: config is read from there and the gates go under it, including stale-gate removal

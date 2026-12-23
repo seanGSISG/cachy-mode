@@ -26,6 +26,8 @@ mkdir -p "$STATE_DIR"
 x3d_path() { compgen -G '/sys/bus/platform/drivers/amd_x3d_vcache/*/amd_x3d_mode' | head -1 || true; }
 get() { cat "$STATE_DIR/$1" 2>/dev/null || true; }
 put() { printf '%s\n' "$2" >"$STATE_DIR/$1.tmp" && mv "$STATE_DIR/$1.tmp" "$STATE_DIR/$1"; }
+held() { [[ -e $STATE_DIR/off.$1 ]]; } # turned off by hand (NAME.service or companion): stays off until turned on by hand
+hold() { if [[ $2 == off ]]; then put "off.$1" 1; else rm -f "$STATE_DIR/off.$1"; fi; } # NAME on|off
 notify() { notify-send -a "Cachy Mode" -i "$1" "$2" "${3:-}" 2>/dev/null || true; }
 log() { echo "cachy-mode: $*" >&2; }
 
@@ -123,14 +125,61 @@ cmd_dev() {
   put mode dev; put auto_trigger 0 # first, so the gate lets the units start
   set_x3d frequency
   powerprofilesctl set balanced 2>/dev/null || log "power profile unchanged"
-  local units="" comp
-  if (( ${#UNITS[@]} )); then
-    units=" · started ${UNITS[*]}"
-    systemctl --user reset-failed "${UNITS[@]}" 2>/dev/null || true # starts skipped in Gaming may count toward the start limit
-    systemctl --user start "${UNITS[@]}" || { log "failed to start ${UNITS[*]}"; units=" · start FAILED ${UNITS[*]}"; }
+  local units="" comp="" u start=()
+  for u in "${UNITS[@]}"; do held "${u%.service}.service" || start+=("$u"); done
+  if (( ${#start[@]} )); then
+    units=" · started ${start[*]}"
+    systemctl --user reset-failed "${start[@]}" 2>/dev/null || true # starts skipped in Gaming may count toward the start limit
+    systemctl --user start "${start[@]}" || { log "failed to start ${start[*]}"; units=" · start FAILED ${start[*]}"; }
   fi
-  comp=$(companion_note on)
+  held companion || comp=$(companion_note on)
   notify applications-development "Dev mode" "Frequency CCD · balanced$units$comp"
+}
+
+cmd_unit() { # NAME on|off [--force]: one unit of UNITS by hand; off lasts until it is turned on by hand
+  local name=${1%.service} u found="" q
+  for u in "${UNITS[@]}"; do [[ ${u%.service} != "$name" ]] || found=$u; done
+  [[ -n $found && ${2:-} =~ ^(on|off)$ ]] || { echo "usage: cachy-mode unit NAME on|off [--force]; NAME is one of: ${UNITS[*]}" >&2; exit 2; }
+  lock
+  if [[ $2 == on ]]; then
+    [[ $(current_mode) != gaming ]] || { log "Gaming mode: $name stays stopped"; exit 1; } # systemd would skip the start silently
+    hold "$name.service" on # first, so the gate lets it start
+    systemctl --user reset-failed "$found" 2>/dev/null || true
+    systemctl --user start "$found" || { notify dialog-error "$name did not start"; exit 1; }
+  else
+    q=$(comfy_queue)
+    if (( q > 0 )) && [[ ${3:-} != --force ]]; then
+      notify dialog-warning "$name not stopped" "ComfyUI has $q job(s) queued. To stop it anyway: cachy-mode unit $name off --force"
+      exit 3
+    fi
+    hold "$name.service" off
+    systemctl --user stop "$found" || { notify dialog-error "$name did not stop"; exit 1; }
+  fi
+}
+
+cmd_free() { # ComfyUI unloads its models and stays up; a running job finishes first
+  curl -sf -m 5 -H 'Content-Type: application/json' -d '{"unload_models":true,"free_memory":true}' "$COMFY_URL/free" >/dev/null \
+    || { notify dialog-warning "VRAM not freed" "ComfyUI does not answer."; log "no answer from $COMFY_URL"; exit 1; }
+}
+
+proc_name() { # PID -> a readable app name
+  local exe args; exe=$(readlink "/proc/$1/exe" 2>/dev/null) || exe=$(cat "/proc/$1/comm" 2>/dev/null) || { echo unknown; return; }
+  exe=${exe% (deleted)}; exe=${exe##*/}
+  case $exe in
+    python*) mapfile -d '' -t args 2>/dev/null <"/proc/$1/cmdline" || true
+             if [[ ${args[*]} == *[Cc]omfy* ]]; then exe=ComfyUI; else exe="$exe ${args[1]##*/}"; fi ;;
+    WebKitWebProcess) exe=$(ps -o comm= -p "$(ps -o ppid= -p "$1" | tr -d ' ')" 2>/dev/null) || exe=WebKit ;; # name the app that embeds it
+  esac
+  echo "$exe"
+}
+
+vram_procs() { # USED_MB -> [{mb,name}], largest first; graphics and compute. The rest is what the driver does not assign to a process
+  local pid mb
+  nvidia-smi pmon -c 1 -s m 2>/dev/null | awk '$2 ~ /^[0-9]+$/ && $4 ~ /^[0-9]+$/ {print $2, $4}' \
+    | while read -r pid mb; do printf '%s\t%s\n' "$mb" "$(proc_name "$pid")"; done \
+    | jq -Rn --argjson used "$1" '[inputs | split("\t") | {mb:(.[0]|tonumber), name:.[1]}]
+        | group_by(.name) | map({mb:(map(.mb)|add), name:.[0].name}) | sort_by(-.mb)
+        | ($used - (map(.mb)|add // 0)) as $rest | if $rest > 0 then . + [{mb:$rest, name:"Driver / other"}] else . end'
 }
 
 cmd_status() {
@@ -142,10 +191,7 @@ cmd_status() {
     IFS=', ' read -r used total temp util power <<<"$gpu"
     [[ $power =~ ^[0-9] ]] || power=0
   fi
-  procs=$(nvidia-smi --query-compute-apps=process_name,used_memory --format=csv,noheader,nounits 2>/dev/null \
-    | awk -F', ' '{n=$1; if (tolower(n) ~ /comfy/) n="ComfyUI"; else { sub(/ .*/,"",n); sub(/.*\//,"",n) }
-        mb[n]+=$2} END {for (k in mb) print mb[k] "\t" k}' | sort -rn \
-    | jq -R 'split("\t") | {mb: (.[0]|tonumber), name: .[1]}' | jq -s .)
+  procs=$(vram_procs "${used:-0}") || procs="[]"
   for u in "${UNITS[@]}"; do
     svc=$(jq --arg n "$u" --argjson a "$(systemctl --user is-active --quiet "$u" && echo true || echo false)" \
       '. + [{name:$n, active:$a}]' <<<"$svc")
@@ -189,11 +235,14 @@ case "${1:-status}" in
   dev)       cmd_dev ;;
   status)    [[ ${2:-} == --json ]] && cmd_status || cmd_status | jq . ;;
   watch)     cmd_watch ;;
+  free)      cmd_free ;;
+  unit)      shift; cmd_unit "$@" ;;
   gate)      # ExecCondition of each unit in UNITS: exit 1 makes systemd skip the start, without a failure
-             [[ $(current_mode) != gaming ]] || { log "Gaming mode: ${2:-unit} stays stopped. 'cachy-mode dev' starts it."; exit 1; } ;;
+             [[ $(current_mode) != gaming ]] || { log "Gaming mode: ${2:-unit} stays stopped. 'cachy-mode dev' starts it."; exit 1; }
+             ! held "${2:-}" || { log "$2 was turned off by hand. 'cachy-mode unit ${2%.service} on' starts it."; exit 1; } ;;
   companion) companion_enabled || { echo "cachy-mode: set COMPANION_HOST and COMPANION_DIR in $CONFIG" >&2; exit 2; }
              case ${2:-status} in
-               on|off) lock; companion_set "$2" ;;
+               on|off) lock; hold companion "$2"; companion_set "$2" ;;
                status) companion_probe; get companion ;;
                *)      echo "usage: cachy-mode companion on|off|status" >&2; exit 2 ;;
              esac ;;
@@ -202,5 +251,5 @@ case "${1:-status}" in
                off) systemctl --user disable --now "$AUTO_UNIT" ;;
                *)   echo "usage: cachy-mode auto on|off" >&2; exit 2 ;;
              esac ;;
-  *) echo "usage: cachy-mode {gaming [--force]|dev|status [--json]|auto on|off|companion on|off|status|gate [UNIT]|watch}" >&2; exit 2 ;;
+  *) echo "usage: cachy-mode {gaming [--force]|dev|status [--json]|auto on|off|companion on|off|status|unit NAME on|off [--force]|free|gate [UNIT]|watch}" >&2; exit 2 ;;
 esac

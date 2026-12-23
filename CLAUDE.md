@@ -36,9 +36,11 @@ User config is `${XDG_CONFIG_HOME:-~/.config}/cachy-mode/config`, sourced as Bas
 - State is always in `~/.local/state/cachy-mode/` and ignores `XDG_STATE_HOME`, because systemd, the widgets, and shells must agree on the path.
 - `gaming` and `dev` write `mode` before they call `systemctl`. The gate reads that file, so the reverse order would let a unit start in Gaming or block it in Dev.
 - `gaming` stops the companion before it checks the ComfyUI queue, so the companion cannot add a job after the check. If the queue has jobs, the switch exits 3 and restores the companion. Only `--force` overrides this.
+- An `off.NAME` state file marks a unit (`NAME.service`) or `companion` that was turned off by hand. `dev` skips it and the gate refuses it, so only a manual "on" starts it.
 - `auto_trigger` is 1 only when the watcher made the switch. The watcher returns to Dev only in that case, after three polls without a game.
 - Mode switches and `companion on|off` take the `flock` in the state directory (exit 4 on timeout).
 - `status` must stay fast: it returns the cached companion state and refreshes it over ssh in the background. `companion_probe` uses the state file's inode to avoid overwriting a newer toggle, so write state through `put` (temp file + rename).
 - Missing hardware or tools (X3D driver, `nvidia-smi`, power profiles) must degrade to a log line or default value, not a failure.
 - The X3D write uses `sudo -n tee`; the command must match `examples/sudoers-cachy-mode`.
+- The system tray gives all its popups one saved size and ignores a widget's `Layout` hints. The tray widget therefore resizes its own window while it shows, and restores the height before Plasma saves it.
 - `install.sh` stops plasmashell around the package swap, because a running shell drops tray entries whose package briefly disappears.

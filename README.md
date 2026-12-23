@@ -20,10 +20,11 @@ with ComfyUI or local LLM servers also needs its VRAM freed before a heavy game.
   It only reverts switches it made itself.
 - **Companion** (optional): a Docker Compose app on another host that uses this GPU (for example a bot that
   sends ComfyUI jobs). It follows the mode, and the widget has a switch to turn it on or off by hand.
+- **Off stays off:** a service or companion that you turn off by hand stays off, through mode switches and reboots, until you turn it on.
 - **Fails closed:** Gaming mode refuses while ComfyUI has queued jobs. The widget offers **Force** for that case.
 - **Stays off in Gaming:** `install.sh` gives each service an `ExecCondition=` drop-in (`cachy-mode-gate.conf`).
   While the mode is Gaming, systemd skips every start: at boot, from a script, or from `systemctl --user start`.
-- **Live stats:** VRAM ring and per-process breakdown, plus GPU temperature, power and load (via `nvidia-smi`).
+- **Live stats:** CPU and GPU load charts, temperatures, RAM, and every process that holds VRAM. **Free VRAM** makes ComfyUI unload its models and stay up.
 
 ## Requirements
 
@@ -60,7 +61,9 @@ cachy-mode dev                # switch to Dev
 cachy-mode status [--json]    # what the widget reads
 cachy-mode auto on|off        # Steam auto-switch (cachy-mode-auto.service)
 cachy-mode companion on|off|status  # the remote Compose app (COMPANION_HOST in the config)
-cachy-mode gate [UNIT]       # exit 1 in Gaming mode (the units' ExecCondition)
+cachy-mode unit NAME on|off [--force]  # one service from UNITS; off lasts until you turn it on
+cachy-mode free               # ComfyUI unloads its models and stays up
+cachy-mode gate [UNIT]       # exit 1 in Gaming mode, or for a unit turned off by hand (the units' ExecCondition)
 ```
 
 State lives in `~/.local/state/cachy-mode/` (a fixed path, so systemd and your shell agree). Re-run `./install.sh` to upgrade.
