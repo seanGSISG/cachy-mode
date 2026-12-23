@@ -8,7 +8,7 @@ import org.kde.kirigami as Kirigami
 import org.kde.ksysguard.sensors as Sensors
 import org.kde.quickcharts as Charts
 
-// Tray dashboard. Mode, VRAM and services come from `cachy-mode status --json`; live CPU, GPU and RAM from ksystemstats.
+// Tray dashboard. Mode, memory per app and services come from `cachy-mode status --json`; live CPU, GPU and RAM from ksystemstats.
 PlasmoidItem {
     id: root
 
@@ -45,7 +45,7 @@ PlasmoidItem {
     function gb(mb) { return (mb / 1024).toFixed(1) }
     function size(mb) { return mb < 1000 ? `${mb} MB` : `${gb(mb)} GB` }
     function fade(alpha) { const c = Kirigami.Theme.textColor; return Qt.rgba(c.r, c.g, c.b, alpha) }
-    function segColor(proc, i) { return proc.name === "Driver / other" ? fade(0.35) : segColors[i % segColors.length] }
+    function segColor(proc, i) { return (proc.name === "Driver / other" || proc.name === "Other") ? fade(0.35) : segColors[i % segColors.length] }
     function run(args) { exec.connectSource(`${cli} ${args}`) }
     function refresh() { run("status --json") }
     function start(name, args, on) {
@@ -151,6 +151,52 @@ PlasmoidItem {
                 PlasmaComponents3.Label { text: tile.detail; opacity: 0.7; font.features: { "tnum": 1 } }
             }
             Num { text: `${Math.round(tile.load)} %`; font.pixelSize: Kirigami.Theme.defaultFont.pixelSize * 1.7 }
+        }
+    }
+    // A bar with one segment per app, and the list of those apps; `total` in MB
+    component AppMemory: ColumnLayout {
+        id: mm
+        property var procs: []
+        property real total: 1
+        Layout.fillWidth: true
+        spacing: Kirigami.Units.smallSpacing
+        Track {
+            id: track
+            clip: true
+            Row {
+                anchors.fill: parent
+                spacing: 1
+                Repeater {
+                    model: mm.procs
+                    Rectangle {
+                        required property var modelData
+                        required property int index
+                        height: track.height; radius: 2
+                        width: Math.max(1, track.width * modelData.mb / Math.max(1, mm.total) - 1)
+                        color: root.segColor(modelData, index)
+                    }
+                }
+            }
+        }
+        GridLayout {
+            Layout.fillWidth: true
+            columns: 2
+            columnSpacing: Kirigami.Units.gridUnit
+            rowSpacing: 2
+            Repeater {
+                model: mm.procs
+                RowLayout {
+                    id: proc
+                    required property var modelData
+                    required property int index
+                    Layout.fillWidth: true
+                    Layout.preferredWidth: 1
+                    spacing: 6
+                    Rectangle { implicitWidth: 7; implicitHeight: 7; radius: 3.5; color: root.segColor(proc.modelData, proc.index) }
+                    PlasmaComponents3.Label { Layout.fillWidth: true; text: proc.modelData.name; elide: Text.ElideRight; font.pixelSize: Kirigami.Theme.smallFont.pixelSize }
+                    PlasmaComponents3.Label { text: root.size(proc.modelData.mb); opacity: 0.6; font.pixelSize: Kirigami.Theme.smallFont.pixelSize; font.features: { "tnum": 1 } }
+                }
+            }
         }
     }
     // One labelled switch; `name` is its key in root.ops, `args` the CLI command that on/off is added to
@@ -310,7 +356,7 @@ PlasmoidItem {
                 LoadTile { caption: "GPU"; load: gpuLoad.num; history: gpuHistory; detail: `${Math.round(gpuTemp.num)} °C  ·  ${Math.round(gpuPower.num)} W` }
             }
 
-            // ── RAM, then VRAM with every process that holds some ──────
+            // ── RAM with its largest apps, VRAM with every app ─────────
             Tile {
                 Layout.fillWidth: true
                 implicitHeight: mem.implicitHeight + Kirigami.Units.largeSpacing * 2
@@ -318,21 +364,13 @@ PlasmoidItem {
                     id: mem
                     anchors { fill: parent; margins: Kirigami.Units.largeSpacing }
                     spacing: Kirigami.Units.smallSpacing
-                    readonly property var procs: root.st.vram ?? []
                     readonly property real gib: 1073741824
 
                     RowLayout {
                         PlasmaComponents3.Label { Layout.fillWidth: true; text: "RAM"; opacity: 0.6 }
                         Num { text: `${(ramUsed.num / mem.gib).toFixed(1)} / ${(ramTotal.num / mem.gib).toFixed(1)} GB` }
                     }
-                    Track {
-                        Rectangle {
-                            height: parent.height; radius: 4
-                            width: parent.width * Math.min(1, ramUsed.num / Math.max(1, ramTotal.num))
-                            gradient: Accent {}
-                            Behavior on width { NumberAnimation { duration: 500; easing.type: Easing.OutCubic } }
-                        }
-                    }
+                    AppMemory { procs: root.st.ram ?? []; total: ramTotal.num / 1048576 }
 
                     RowLayout {
                         Layout.topMargin: Kirigami.Units.smallSpacing
@@ -348,44 +386,7 @@ PlasmoidItem {
                         }
                         Num { text: root.st.gpu ? `${root.gb(root.st.gpu.used)} / ${root.gb(root.st.gpu.total)} GB` : "–" }
                     }
-                    Track {
-                        id: track
-                        clip: true
-                        Row {
-                            anchors.fill: parent
-                            spacing: 1
-                            Repeater {
-                                model: mem.procs
-                                Rectangle {
-                                    required property var modelData
-                                    required property int index
-                                    height: track.height; radius: 2
-                                    width: Math.max(1, track.width * modelData.mb / Math.max(1, root.st.gpu.total) - 1)
-                                    color: root.segColor(modelData, index)
-                                }
-                            }
-                        }
-                    }
-                    GridLayout {
-                        Layout.fillWidth: true
-                        columns: 2
-                        columnSpacing: Kirigami.Units.gridUnit
-                        rowSpacing: 2
-                        Repeater {
-                            model: mem.procs
-                            RowLayout {
-                                id: proc
-                                required property var modelData
-                                required property int index
-                                Layout.fillWidth: true
-                                Layout.preferredWidth: 1
-                                spacing: 6
-                                Rectangle { implicitWidth: 7; implicitHeight: 7; radius: 3.5; color: root.segColor(proc.modelData, proc.index) }
-                                PlasmaComponents3.Label { Layout.fillWidth: true; text: proc.modelData.name; elide: Text.ElideRight; font.pixelSize: Kirigami.Theme.smallFont.pixelSize }
-                                PlasmaComponents3.Label { text: root.size(proc.modelData.mb); opacity: 0.6; font.pixelSize: Kirigami.Theme.smallFont.pixelSize; font.features: { "tnum": 1 } }
-                            }
-                        }
-                    }
+                    AppMemory { procs: root.st.vram ?? []; total: root.st.gpu?.total ?? 1 }
                 }
             }
 

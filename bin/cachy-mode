@@ -163,23 +163,40 @@ cmd_free() { # ComfyUI unloads its models and stays up; a running job finishes f
 }
 
 proc_name() { # PID -> a readable app name
-  local exe args; exe=$(readlink "/proc/$1/exe" 2>/dev/null) || exe=$(cat "/proc/$1/comm" 2>/dev/null) || { echo unknown; return; }
-  exe=${exe% (deleted)}; exe=${exe##*/}
+  local exe args a comm; exe=$(readlink "/proc/$1/exe" 2>/dev/null) || exe=""
+  read -r comm 2>/dev/null <"/proc/$1/comm" || { echo unknown; return; }
+  exe=${exe% (deleted)}
   case $exe in
-    python*) mapfile -d '' -t args 2>/dev/null <"/proc/$1/cmdline" || true
-             if [[ ${args[*]} == *[Cc]omfy* ]]; then exe=ComfyUI; else exe="$exe ${args[1]##*/}"; fi ;;
-    WebKitWebProcess) exe=$(ps -o comm= -p "$(ps -o ppid= -p "$1" | tr -d ' ')" 2>/dev/null) || exe=WebKit ;; # name the app that embeds it
+    "") echo "$comm" ;; # another user's process
+    */claude/versions/*) echo "Claude Code" ;;
+    */WebKitWebProcess|*/WebKitNetworkProcess) ps -o comm= -p "$(ps -o ppid= -p "$1" | tr -d ' ')" 2>/dev/null || echo WebKit ;; # the app that embeds it
+    */python*|*/node|*/bun) # name the script, unless the program set its own name
+      mapfile -d '' -t args 2>/dev/null <"/proc/$1/cmdline" || true
+      if [[ ${args[*]} == *[Cc]omfy*/main.py* ]]; then echo ComfyUI; return; fi
+      case $comm in python*|node|node-*|bun|MainThread) ;; *) echo "$comm"; return ;; esac
+      for a in "${args[@]:1}"; do [[ $a == -* ]] || { echo "${a##*/}"; return; }; done
+      echo "${exe##*/}" ;;
+    *) echo "${exe##*/}" ;;
   esac
-  echo "$exe"
 }
 
-vram_procs() { # USED_MB -> [{mb,name}], largest first; graphics and compute. The rest is what the driver does not assign to a process
+by_app() { # stdin "MB PID" lines, or "MB name"; USED_MB MAX REST_NAME -> [{mb,name}]: the MAX largest apps, then all other used memory
   local pid mb
-  nvidia-smi pmon -c 1 -s m 2>/dev/null | awk '$2 ~ /^[0-9]+$/ && $4 ~ /^[0-9]+$/ {print $2, $4}' \
-    | while read -r pid mb; do printf '%s\t%s\n' "$mb" "$(proc_name "$pid")"; done \
-    | jq -Rn --argjson used "$1" '[inputs | split("\t") | {mb:(.[0]|tonumber), name:.[1]}]
-        | group_by(.name) | map({mb:(map(.mb)|add), name:.[0].name}) | sort_by(-.mb)
-        | ($used - (map(.mb)|add // 0)) as $rest | if $rest > 0 then . + [{mb:$rest, name:"Driver / other"}] else . end'
+  while read -r mb pid; do [[ $pid != [0-9]* ]] || pid=$(proc_name "$pid"); printf '%s\t%s\n' "$mb" "$pid"; done \
+    | jq -Rn --argjson used "$1" --argjson max "$2" --arg rest "$3" '[inputs | split("\t") | {mb:(.[0]|tonumber), name:.[1]}]
+        | group_by(.name) | map({mb:(map(.mb)|add|round), name:.[0].name}) | sort_by(-.mb) | .[:$max]
+        | ($used - (map(.mb)|add // 0)) as $r | if $r > 0 then . + [{mb:$r, name:$rest}] else . end'
+}
+
+ram_procs() { # memory of each process that is not backed by a file; under 5 MB counts as "Other". zram swap is RAM too
+  local used; used=$(awk '/^MemTotal:/ {t=$2} /^MemAvailable:/ {a=$2} END {print int((t-a)/1024)}' /proc/meminfo)
+  { cat /proc/[0-9]*/status /sys/block/zram*/mm_stat 2>/dev/null || true; } \
+    | awk '/^Pid:/ {p=$2} /^RssAnon:/ {k=$2} /^RssShmem:/ {k+=$2; if (k > 5120) print k/1024, p}
+           /^ *[0-9]/ && $3 > 0 {print $3/1048576, "Compressed swap"}' | by_app "$used" 9 "Other"
+}
+
+vram_procs() { # USED_MB; graphics and compute. The rest is what the driver does not assign to a process
+  { nvidia-smi pmon -c 1 -s m 2>/dev/null || true; } | awk '$2 ~ /^[0-9]+$/ && $4 ~ /^[0-9]+$/ {print $4, $2}' | by_app "$1" 99 "Driver / other"
 }
 
 cmd_status() {
@@ -202,10 +219,10 @@ cmd_status() {
     --argjson auto "$(systemctl --user is-active --quiet "$AUTO_UNIT" && echo true || echo false)" \
     --argjson autotrig "$( [[ $(get auto_trigger) == 1 ]] && echo true || echo false)" \
     --argjson gpu "{\"used\":${used:-0},\"total\":${total:-0},\"temp\":${temp:-0},\"util\":${util:-0},\"power\":${power%.*}}" \
-    --argjson procs "${procs:-[]}" --argjson svc "$svc" \
+    --argjson procs "${procs:-[]}" --argjson ram "$(ram_procs)" --argjson svc "$svc" \
     --argjson queue "$(comfy_queue)" --arg game "$game" --argjson companion "$(companion_json)" \
     '{mode:$mode, auto:$auto, auto_triggered:$autotrig, x3d:$x3d, profile:$prof, gpu:$gpu,
-      vram:$procs, services:$svc, comfy_queue:$queue, companion:$companion,
+      vram:$procs, ram:$ram, services:$svc, comfy_queue:$queue, companion:$companion,
       game:(if $game=="" then null else ($game|split("|")|{appid:.[0], name:.[1]}) end)}'
 }
 

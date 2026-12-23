@@ -24,7 +24,7 @@ with ComfyUI or local LLM servers also needs its VRAM freed before a heavy game.
 - **Fails closed:** Gaming mode refuses while ComfyUI has queued jobs. The widget offers **Force** for that case.
 - **Stays off in Gaming:** `install.sh` gives each service an `ExecCondition=` drop-in (`cachy-mode-gate.conf`).
   While the mode is Gaming, systemd skips every start: at boot, from a script, or from `systemctl --user start`.
-- **Live stats:** CPU and GPU load charts, temperatures, RAM, and every process that holds VRAM. **Free VRAM** makes ComfyUI unload its models and stay up.
+- **Live stats:** CPU and GPU load charts, temperatures, the apps that use the most RAM, and every process that holds VRAM. **Free VRAM** makes ComfyUI unload its models and stay up.
 
 ## Requirements
 
